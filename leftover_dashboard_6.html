@@ -388,9 +388,10 @@ html, body {
   animation: pulse-red 1.8s infinite;
 }
 .motivo-ocup {
-  background: var(--amb-d);
-  color: var(--amb);
-  border: 1px solid rgba(245,158,11,.35);
+  background: rgba(239,68,68,.18);
+  color: var(--red);
+  border: 1px solid rgba(239,68,68,.5);
+  animation: pulse-red 1.8s infinite;
 }
 .motivo-to {
   background: var(--bg4);
@@ -401,6 +402,20 @@ html, body {
   background: rgba(167,139,250,.16);
   color: #a78bfa;
   border: 1px solid rgba(167,139,250,.45);
+}
+/* v1.73: ocupação bateu a meta de 60% mas ficou na faixa de risco (até
+   70%) — não é crítico, mas também não é folga. Âmbar, sem pulsar. */
+.motivo-ocupwarn {
+  background: var(--amb-d);
+  color: var(--amb);
+  border: 1px solid rgba(245,158,11,.35);
+}
+/* v1.73: previsão do SPX aponta fechamento abaixo da meta de ocupação —
+   aviso ANTECIPADO, sai enquanto ainda dá tempo de complementar a carga. */
+.motivo-prev {
+  background: rgba(167,139,250,.14);
+  color: #a78bfa;
+  border: 1px solid rgba(167,139,250,.4);
 }
 
 .farol-badge {
@@ -639,11 +654,15 @@ html, body {
       </select>
     </div>
     <div style="width:1px;height:24px;background:var(--line);flex-shrink:0;"></div>
+    <!-- v1.73: legenda reescrita pela premissa nova (META = 60% ocupação
+         + ADO mínimo). O texto da meta é injetado por JS a partir das
+         constantes META_OCUPACAO/META_OCUPACAO_RISCO, pra nunca divergir
+         do critério real de status. -->
     <div style="display:flex;align-items:center;gap:6px;margin-left:auto;">
-      <div class="legend" title="Crítico sempre se: ADO mínimo do destino não atingido, OU ocupação do veículo < 100% mesmo com ADO batido.">
-        <div class="legend-item"><div class="legend-dot" style="background:var(--grn)"></div>Meta (≥95% + ADO ok)</div>
-        <div class="legend-item"><div class="legend-dot" style="background:var(--amb)"></div>Atenção (90,1–94,9% + ADO ok)</div>
-        <div class="legend-item"><div class="legend-dot" style="background:var(--red)"></div>Crítico (&lt;90,1%, ADO não atingido, ou ocupação &lt;100%)</div>
+      <div class="legend" id="legend-meta">
+        <div class="legend-item"><div class="legend-dot" style="background:var(--grn)"></div><span id="lg-ok">Meta</span></div>
+        <div class="legend-item"><div class="legend-dot" style="background:var(--amb)"></div><span id="lg-warn">Atenção</span></div>
+        <div class="legend-item"><div class="legend-dot" style="background:var(--red)"></div><span id="lg-crit">Crítico</span></div>
       </div>
     </div>
   </div>
@@ -681,6 +700,27 @@ html, body {
 </div>
 
 <script>
+/* ══════════════════════════════════════════════════════════════════
+   v1.73 — PREMISSA DA META (Iury, 14/08/2026):
+                META  =  60% DE OCUPAÇÃO  +  ADO MÍNIMO
+
+   O portão de ocupação caiu de 100% para 60%. Não é só um número
+   diferente: 100% era um teto que quase nenhuma trip alcançava, então
+   praticamente toda trip caía em Crítico por ocupação e o critério
+   perdia poder de discriminar — vermelho em tudo é o mesmo que vermelho
+   em nada. Com 60% o portão vira meta atingível, e a cor volta a
+   significar problema real.
+
+   As duas constantes abaixo são a ÚNICA fonte de verdade da premissa:
+   status, cor do donut, marcador de meta no anel, selos de apontamento,
+   cabeçalho da coluna e legenda leem todos daqui. Mudar a meta é mudar
+   uma linha — e nada no dashboard pode divergir dela.
+   ══════════════════════════════════════════════════════════════════ */
+var META_OCUPACAO = 60;        /* piso da meta — abaixo disso é Crítico */
+var META_OCUPACAO_RISCO = 70;  /* entre META e este valor = Atenção (bateu,
+   mas sem folga). Pra desligar essa faixa intermediária, é só igualar a
+   META_OCUPACAO. */
+
 /* ── GLOBALS ──────────────────────────────────────────────────── */
 var TRIPS     = []; /* computed trip summaries */
 /* Filtros multi-seleção: dentro de cada grupo é OR (Crítico OU Atenção),
@@ -771,9 +811,7 @@ function toggleHideTrip(tn){
 
 /* v1.71: retorna "YYYY-MM-DD" usando data LOCAL (não UTC) — toISOString()
    converte pra UTC, e como BRT é UTC-3, isso desalinhava o filtro de
-   período por até algumas horas perto da virada do dia. Já tinha sido
-   corrigido numa versão anterior do dashboard, mas se perdeu antes desta
-   sessão (mesma classe de regressão do botão de ocultar/brilho pulsante). */
+   período por até algumas horas perto da virada do dia. */
 function localDateStr(d){
   var y = d.getFullYear();
   var m = String(d.getMonth()+1).padStart(2,'0');
@@ -804,29 +842,42 @@ function filteredTrips(){
 /* ── CLOCK ───────────────────────────────────────────────────── */
 function pad(n){ return n < 10 ? '0'+n : ''+n; }
 function tickClock(){
+  var el = document.getElementById('clock');
+  if(!el) return;
   var n = new Date();
-  document.getElementById('clock').textContent =
-    pad(n.getHours())+':'+pad(n.getMinutes())+':'+pad(n.getSeconds());
+  el.textContent = pad(n.getHours())+':'+pad(n.getMinutes())+':'+pad(n.getSeconds());
 }
 tickClock();
 setInterval(tickClock, 1000);
 setInterval(renderTable, 30000); /* refresh countdowns every 30s */
 
+/* v1.73: a legenda é escrita a partir das MESMAS constantes usadas no
+   computeStatus() — antes o texto era fixo no HTML e já tinha ficado
+   desatualizado em relação ao critério real. */
+function renderLegenda(){
+  var ok = document.getElementById('lg-ok');
+  var wn = document.getElementById('lg-warn');
+  var cr = document.getElementById('lg-crit');
+  var lg = document.getElementById('legend-meta');
+  if(!ok||!wn||!cr) return;
+  ok.textContent = 'Meta (ADO ok + ocupação ≥'+META_OCUPACAO_RISCO+'%)';
+  wn.textContent = 'Atenção (ocupação '+META_OCUPACAO+'–'+META_OCUPACAO_RISCO+'% ou %TOs 90,1–94,9%)';
+  cr.textContent = 'Crítico (ADO não atingido, ocupação <'+META_OCUPACAO+'%, ou %TOs <90,1%)';
+  if(lg) lg.title = 'META = ADO mínimo do destino atingido E ocupação do veículo ≥ '+
+    META_OCUPACAO+'%. Falhar em qualquer um dos dois é Crítico. Entre '+
+    META_OCUPACAO+'% e '+META_OCUPACAO_RISCO+'% de ocupação a trip bateu a meta, mas fica em Atenção por falta de folga.';
+}
+renderLegenda();
+
 /* ── CSV PARSERS ─────────────────────────────────────────────── */
 function parseCSV(text){
-  /* Remove BOM se presente */
   text = text.replace(/^\uFEFF/,'');
   var lines = text.split(/\r?\n/).filter(function(l){ return l.trim(); });
   if(!lines.length) return [];
-
-  /* Auto-detecta separador: conta ; vs , na primeira linha */
   var sep = (lines[0].split(';').length > lines[0].split(',').length) ? ';' : ',';
-  console.log('[LO] Separador:', sep===',' ? 'vírgula' : 'ponto-e-vírgula', '| Colunas:', lines[0].split(sep).length);
-
   var headers = lines[0].split(sep).map(function(h){
     return h.trim().replace(/^"|"$/g,'').trim();
   });
-
   var rows = [];
   for(var i = 1; i < lines.length; i++){
     if(!lines[i].trim()) continue;
@@ -857,32 +908,21 @@ function parseDT(str){
   if(!str || str === '-' || str === '') return null;
   var d = new Date(str);
   if(!isNaN(d)) return d;
-  /* try DD/MM/YYYY HH:MM */
   var m = str.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/);
   if(m) return new Date(m[3],m[2]-1,m[1],m[4],m[5]);
   return null;
 }
 
 /* ── SPX BRIDGE ──────────────────────────────────────────────── */
-var BRIDGE_TRIP_DETAIL = []; /* ob_trip_detail — fonte PRIMÁRIA do Left-Over.
-   Cada registro é o "Detalhe da Viagem" de 1 trip (clique na tela Outbound
-   Monitoring), já vem com loaded_to_quantity/pending_to_pack por trip —
-   sem precisar de join TO↔Trip. */
-var BRIDGE_MONITOR = []; /* ob_monitor — lista de todas as trips visíveis na
-   tela (não clicadas individualmente). Usado só como contador informativo
-   (quantas trips ainda faltam detalhar), não alimenta o cálculo. */
-var BRIDGE_FIELD_LIST = []; /* field_trip_list — fonte robusta e completa
-   (mesma que alimenta o bot SeaTalk), usada SÓ pra detectar trips
-   canceladas: o ob_trip_detail simplesmente NÃO inclui trips canceladas
-   (confirmado — o SPX remove elas da visão de Outbound Monitoring), então
-   precisamos cruzar com essa fonte pra saber que existiram e sumiram. */
+var BRIDGE_TRIP_DETAIL = []; /* ob_trip_detail — fonte PRIMÁRIA do Left-Over. */
+var BRIDGE_MONITOR = [];     /* ob_monitor — informativo. */
+var BRIDGE_FIELD_LIST = [];  /* field_trip_list — canceladas + reconciliação. */
 
 function importBridge(silent){
   var EXT_ID = 'ingiepianpipilnaiaehghdkjfhkgale'; /* ID FIXO permanente — ver
-     spx-ce3-bridge.md. Estava com ID errado/desatualizado antes (mesma
-     classe de bug já vista no leftover_dashboard_6.html), fazendo todo
-     chrome.runtime.sendMessage falhar silenciosamente e o dashboard ficar
-     preso numa foto antiga do BRIDGE_TRIP_DETAIL. */
+     spx-ce3-bridge.md. Já apareceu errado 2x neste dashboard; sempre que
+     o dado parecer "congelado", checar ESTE valor antes de qualquer
+     outro diagnóstico. */
   var btn = document.getElementById('btn-bridge');
   if(typeof chrome==='undefined'||!chrome.runtime||!chrome.runtime.sendMessage){
     console.warn('[LO Bridge] chrome.runtime indisponível — extensão não detectada nesta página.');
@@ -899,22 +939,16 @@ function importBridge(silent){
     }
     if(!resp||!resp.ok||!resp.ob_trip_detail||!resp.ob_trip_detail.length){
       console.warn('[LO Bridge] Nenhuma trip em ob_trip_detail ainda. resp:', resp);
-      if(!silent) alert('SPX Bridge: nenhuma trip detalhada ainda. Na tela Outbound Monitoring '+
-        'do SPX, clique em cada trip que quiser acompanhar (abre o painel '+
-        '"Detalhe da Viagem" e captura os dados), depois tente de novo.');
+      if(!silent) alert('SPX Bridge: nenhuma trip detalhada ainda.');
       if(btn && !silent) btn.textContent='⚡ SPX Bridge';
       return;
     }
     BRIDGE_TRIP_DETAIL = resp.ob_trip_detail;
     var updStr = resp.ts ? new Date(resp.ts).toLocaleTimeString('pt-BR') : '--';
 
-    /* Busca também o ob_monitor — só informativo (quantas trips aparecem na
-       lista vs quantas já foram detalhadas), não entra no cálculo */
     chrome.runtime.sendMessage(EXT_ID,{type:'GET_OB_MONITOR'},function(resp2){
       BRIDGE_MONITOR = (resp2 && resp2.ok && resp2.ob_monitor) ? resp2.ob_monitor : [];
 
-      /* Busca field_trip_list também — só pra detectar canceladas (ver
-         isCanceladaField()), não entra no cálculo normal de Left-Over. */
       chrome.runtime.sendMessage(EXT_ID,{type:'GET_FIELD_TRIP_LIST'},function(resp3){
         BRIDGE_FIELD_LIST = (resp3 && resp3.ok && resp3.field_trip_list) ? resp3.field_trip_list : [];
 
@@ -940,29 +974,11 @@ function importBridge(silent){
 }
 
 /* ── AUTO-REFRESH ────────────────────────────────────────────── */
-/* Puxa do chrome.storage.local a cada 1min automaticamente — a extensão
-   já busca sozinha do SPX a cada 5min (v1.6), aqui só refletimos isso na
-   tela sem precisar de clique nenhum. Modo silencioso: não alerta se a
-   extensão ainda não tiver dado nenhum (evita popup repetido). */
 setInterval(function(){ importBridge(true); }, 60000);
-/* Primeira tentativa automática logo ao abrir a página */
 setTimeout(function(){ importBridge(true); }, 1500);
 
 /* ── COMPUTE ─────────────────────────────────────────────────── */
-/* Fonte única e primária: ob_trip_detail (SPX Bridge v1.5 — clique numa
-   trip na tela Outbound Monitoring). Cada registro já traz, por trip:
-   loaded_to_quantity (TOs carregadas) e pending_to_pack (string tipo
-   "8 NA,6 Saca,1 Saca Sorter,4 Scuttle,5 Volumoso" — TOs staged mas ainda
-   não carregadas). Não precisa de join TO↔Trip: o próprio endpoint já
-   entrega o par certo (carregado vs pendente) na mesma unidade (TOs).
-   Substitui de vez o modelo antigo (join por lh_trip_number via ob_tos),
-   que não fechava porque nenhum export/endpoint do SPX liga TO Number a
-   LH Trip Number individualmente — só esse endpoint de detalhe, por já
-   estar no contexto de uma trip específica. */
-
 function parsePackBreakdown(s){
-  /* "8 NA,6 Saca,1 Saca Sorter,4 Scuttle,5 Volumoso" →
-     [{qty:8,label:'NA'},{qty:6,label:'Saca'},...] */
   if(!s || typeof s !== 'string') return [];
   return s.split(',').map(function(part){
     var m = part.trim().match(/^(\d+)\s*(.*)$/);
@@ -975,15 +991,6 @@ function sumPackString(s){
   return parsePackBreakdown(s).reduce(function(acc,it){ return acc+it.qty; }, 0);
 }
 
-/* Sinal confirmado (mesmo usado no bot SeaTalk): trip_status===100 &&
-   (nunca chegou OU remark não-vazio). Para OUTBOUND mantém as duas
-   condições. "Chegou" aqui = leg de CE3 (origem) já tem ata preenchido —
-   ausência disso indica que o motorista nunca apareceu pra carregar. */
-/* Deriva evolução (mesmos códigos 5/50/10/40 do ob_trip_detail) direto dos
-   timestamps do leg CE3 no field_trip_list — fonte muito mais completa e
-   confiável que o ob_trip_detail, que confirmadamente NÃO captura todas as
-   trips (4 de 12 trips reais testadas em 29/07 sequer apareciam nele, e
-   uma ficou presa em status antigo). */
 function evolucaoOrdinal(code){
   var m = {5:0, 50:1, 10:2, 40:3};
   return m[code] !== undefined ? m[code] : -1;
@@ -996,12 +1003,9 @@ function evolucaoFromFieldLeg(ce3Leg){
   return 5;                                                   /* Atribuído */
 }
 
-/* Left-Over é só sobre OUTBOUND (CE3 como ORIGEM de carga) — uma trip
-   Inbound também tem um leg de CE3 (como DESTINO), então checar só
-   "existe algum leg de CE3" (sem olhar a posição) pegava as duas
-   direções por engano. Aqui exige que CE3 seja especificamente o
-   PRIMEIRO leg (trip_station[0]) — só isso confirma que a trip SAI de
-   CE3, não que só passa por ela. */
+/* Left-Over é só sobre OUTBOUND (CE3 como ORIGEM). Exige que CE3 seja
+   especificamente o PRIMEIRO leg — uma trip Inbound também tem leg de
+   CE3 (como destino) e passava pelo filtro por engano. */
 function ce3OrigemLeg(trip){
   var legs = trip.trip_station || [];
   var first = legs[0];
@@ -1024,21 +1028,13 @@ function compute(){
   BRIDGE_FIELD_LIST.forEach(function(trip){
     if(trip.trip_number) fieldByTn[trip.trip_number] = trip;
   });
-  var ce3LegOf = ce3OrigemLeg; /* alias — mesma função, mantém nome usado abaixo */
+  var ce3LegOf = ce3OrigemLeg;
 
   TRIPS = BRIDGE_TRIP_DETAIL.map(function(trip){
     var tn = trip.trip_number || '';
-
-    /* ETA Origem = sta (Schedule Time of Arrival do veículo na origem).
-       CPT = tratado aqui como ETA Origem − 2h (mesma fórmula que já era
-       usada como "corte" — se CPT significar outra coisa específica pro
-       Iury, ele confirma e a gente ajusta o cálculo). */
     var eta   = trip.sta ? new Date(trip.sta * 1000) : null;
-    var std   = trip.std ? new Date(trip.std * 1000) : null; /* Schedule Departure */
-    /* v1.63 (Iury confirmou com dado real do SPX): CPT É o campo std
-       (Schedule Time Departure) direto — NÃO é calculado como ETA-2h.
-       Esse cálculo estava errado desde muito antes desta sessão (nota já
-       registrada na memória, nunca corrigida nas reescritas). */
+    var std   = trip.std ? new Date(trip.std * 1000) : null;
+    /* v1.63: CPT É o campo std direto — NÃO é ETA-2h. */
     var corte = std;
 
     var embaladas = trip.loaded_to_quantity || 0;
@@ -1047,48 +1043,27 @@ function compute(){
     var total     = embaladas + leftOver;
     var pct       = total > 0 ? (embaladas / total * 100) : 100;
 
-    /* dest precisa vir ANTES pra buscar o ADO mínimo certo na tabela */
     var dest        = (trip.next_station_name && trip.next_station_name[0]) || '--';
     var ocupacaoPct = (typeof trip.vehicle_capacity_percent === 'number') ? trip.vehicle_capacity_percent : null;
-    /* v1.70 (Iury pediu): capacidade PREVISTA — previsão do próprio SPX de
-       onde a ocupação vai terminar, diferente da ocupação ATUAL (que só
-       reflete o que já foi carregado até agora). Permite avisar cedo, ainda
-       durante o carregamento, que o veículo vai bater 100% no final. */
     var predictRate = (typeof trip.predict_loading_rate === 'number') ? trip.predict_loading_rate : null;
-    /* v1.66 (Iury corrigiu de novo — dois números diferentes, nunca mais
-       confundir):
-       - orderLoaded (X, exibido na coluna VOLUME): SÓ o que já foi
-         carregado — loaded_order_quantity sozinho.
-       - orderTotal (Y, exibido na coluna VOLUME E usado no critério de
-         status contra ADO_MINIMO): TOTAL de orders atribuídas à trip —
-         soma das orders contidas em TODAS as TOs dela, carregadas +
-         pendentes. É variável por trip (NÃO é vehicle_capacity, que é
-         fixo por tipologia — isso é a Ocupação%, coluna separada).
-       ADO_MINIMO continua sendo só o LIMIAR fixo por destino (tabela
-       Stage Out), usado no critério de status — nunca exibido como Y. */
+    /* v1.66: dois números diferentes, nunca confundir.
+       orderLoaded (X) = só o carregado. orderTotal (Y) = carregado +
+       pendente = total de orders atribuídas à trip (variável por trip).
+       ADO_MINIMO é o LIMIAR fixo do destino, nunca o Y. */
     var orderLoaded = trip.loaded_order_quantity || 0;
     var orderTotal  = orderLoaded + (trip.pending_order_quantity || 0);
-    if(orderTotal === 0) orderTotal = trip.vehicle_load_quantity || 0; /* fallback se ambos vierem ausentes */
+    if(orderTotal === 0) orderTotal = trip.vehicle_load_quantity || 0;
     var adoMinimo   = (ADO_MINIMO[dest] !== undefined) ? ADO_MINIMO[dest] : null;
     var status      = computeStatus(pct, adoMinimo, orderTotal, ocupacaoPct);
 
-    /* Turno calculado só por minuto-do-dia do ETA Origem (ignora a data
-       por completo) — mesma lógica usada na Análise Inbound, garante que
-       o T3 cobre a virada da meia-noite corretamente (ex: 23:50 e 04:30
-       de dois dias seguidos caem ambos em T3, sem tratamento especial de
-       data — T3 é sempre o "else").
-       T1: 05:25–13:45 (325–825min) · T2: 13:46–22:05 (826–1325min) · T3: resto */
+    /* Turno por minuto-do-dia do ETA Origem — T3 é sempre o "else",
+       cobrindo a virada da meia-noite sem tratamento especial de data. */
     var turno='--';
     if(eta){
       var hm=eta.getHours()*60+eta.getMinutes();
       turno = (hm>=325 && hm<=825) ? 'T1' : (hm>=826 && hm<=1325) ? 'T2' : 'T3';
     }
 
-    /* v1.60: reconcilia com field_trip_list — se o CE3.ata/loading_time/
-       seal_time mostrarem MAIS progresso que o trip_station_status do
-       ob_trip_detail, usa isso em vez do valor (possivelmente antigo/
-       congelado) do ob_trip_detail. Estado só anda pra frente, nunca
-       volta — então "mais avançado" é sempre a leitura mais confiável. */
     var evolucaoCode = trip.trip_station_status;
     var fieldTrip = fieldByTn[tn];
     var canceladaViaField = false;
@@ -1097,11 +1072,8 @@ function compute(){
       if(evolucaoOrdinal(fieldEvo) > evolucaoOrdinal(evolucaoCode)){
         evolucaoCode = fieldEvo;
       }
-      /* v1.69 (Iury identificou o buraco): isCanceladaField() só rodava
-         pras trips AUSENTES do ob_trip_detail — mas uma trip cancelada
-         PODE continuar existindo lá (ex: LT0Q7U02C7J41, trip_status:100 +
-         remark:"Otimização de SPR." no field_trip_list, mas com registro
-         normal em ob_trip_detail). Checa aqui também, na mesma reconciliação. */
+      /* v1.69: cancelamento também é checado AQUI — uma trip cancelada
+         pode continuar existindo no ob_trip_detail com registro normal. */
       if(isCanceladaField(fieldTrip)) canceladaViaField = true;
     }
 
@@ -1117,36 +1089,26 @@ function compute(){
       total: total, embaladas: embaladas, leftOver: leftOver, breakdown: breakdown, pct: pct,
       ocupacaoPct: ocupacaoPct, predictRate: predictRate, orderLoaded: orderLoaded, orderTotal: orderTotal, adoMinimo: adoMinimo,
       status: statusFinal, turno: turno, evolucaoCode: evolucaoFinal,
-      partiu: !!(trip.atd && trip.atd > 0), /* trip já saiu — se leftOver>0 aqui, é definitivo */
+      partiu: !!(trip.atd && trip.atd > 0),
       motivo: canceladaViaField ? (fieldTrip.remark || 'não informado, nunca teve chegada registrada') : undefined
     };
   });
 
-  /* Mescla trips do field_trip_list que NÃO estão no ob_trip_detail —
-     duas situações diferentes: (a) CANCELADAS (ob_trip_detail nunca inclui
-     canceladas, SPX remove da visão de Outbound Monitoring) e (b) trips
-     normais que o auto-poll do ob_trip_detail simplesmente não capturou
-     ainda (confirmado real: 4 de 12 trips expedidas em 29/07 sequer
-     apareciam lá). Ambas precisam aparecer — sem isso, "Expedido"/
-     "Atribuído" ficam sistematicamente subcontados. */
+  /* Mescla trips do field_trip_list ausentes do ob_trip_detail:
+     (a) canceladas e (b) normais que o auto-poll não capturou. */
   var jaPresentes = new Set(TRIPS.map(function(t){return t.tn;}));
-  var JANELA_MS = 48*3600*1000; /* field_trip_list guarda até 7 dias de
-     Finalizado/Cancelado (FIELD_FINALIZADO_BEFORE_H=168h no bot) — sem
-     esse limite, a mesclagem reprocessa dias de histórico a cada ciclo de
-     auto-refresh (1min), causando delay. 48h cobre "hoje" com folga pra
-     virada de turno T3. */
+  var JANELA_MS = 48*3600*1000;
   var agora = Date.now();
   BRIDGE_FIELD_LIST.forEach(function(trip){
     var tn = trip.trip_number || '';
     if(!tn || jaPresentes.has(tn)) return;
     var ce3Leg = ce3LegOf(trip);
-    if(!ce3Leg) return; /* não é uma trip de origem CE3, irrelevante aqui */
+    if(!ce3Leg) return;
     var refTime = (ce3Leg.sta||ce3Leg.std||trip.ctime||0) * 1000;
-    if(!refTime || (agora - refTime) > JANELA_MS) return; /* fora da janela recente */
+    if(!refTime || (agora - refTime) > JANELA_MS) return;
 
     var eta   = ce3Leg.sta ? new Date(ce3Leg.sta * 1000) : null;
     var std   = ce3Leg.std ? new Date(ce3Leg.std * 1000) : null;
-    /* v1.63: CPT = std direto, não ETA-2h — ver comentário no bloco principal */
     var corte = std;
     var turno='--';
     if(eta){
@@ -1167,11 +1129,6 @@ function compute(){
         motivo: trip.remark || 'não informado, nunca teve chegada registrada'
       });
     } else {
-      /* Trip normal, mas o ob_trip_detail ainda não capturou o detalhe de
-         embalagem dela — mostra a evolução correta (derivada do
-         field_trip_list, sempre confiável), mas sem inventar números de
-         TOs/Left-Over que não temos. Status próprio 'sem_dado', nunca
-         entra nos KPIs (mesmo tratamento de 'cancelado'). */
       TRIPS.push({
         tn: tn, dest: dest, driver: trip.driver_name || '--',
         tipologia: trip.vehicle_type_name || '--',
@@ -1185,10 +1142,6 @@ function compute(){
     jaPresentes.add(tn);
   });
 
-  /* Ordenação fica a cargo de filteredTrips()/sortTrips(), que já roda a
-     cada render — permite o usuário clicar nas colunas pra reordenar. */
-
-  /* Popula destinos */
   var dSel=document.getElementById('f-dest');
   if(dSel){
     var dests=[...new Set(TRIPS.map(function(t){return t.dest;}))].filter(function(d){return d&&d!=='--';}).sort();
@@ -1203,9 +1156,8 @@ function compute(){
 
 /* ── KPIs ────────────────────────────────────────────────────── */
 function updateKPIs(){
-  /* Canceladas e sem_dado NUNCA entram nos KPIs (não fazem sentido pra
-     Left-Over de packaging), mesmo se o usuário tiver ligado o filtro de
-     visualização delas na tabela — isso é só pra visibilidade operacional. */
+  /* Canceladas e sem_dado NUNCA entram nos KPIs, mesmo com o filtro de
+     visualização delas ligado — isso é só visibilidade operacional. */
   var vis0=filteredTrips().filter(function(t){return t.status!=='cancelado' && t.status!=='sem_dado';});
   var totalTOs=vis0.reduce(function(s,t){return s+t.total;},0);
   var totalEmb=vis0.reduce(function(s,t){return s+t.embaladas;},0);
@@ -1214,30 +1166,39 @@ function updateKPIs(){
   var geralStatus= geralPct >= 100?'ok':geralPct>=99?'warn':'crit';
 
   var el = document.getElementById('kpi-geral');
-  el.textContent = geralPct.toFixed(1)+'%';
-  el.className   = 'kpi-value '+(geralStatus==='ok'?'ok':geralStatus==='warn'?'warn':'crit');
+  if(el){
+    el.textContent = geralPct.toFixed(1)+'%';
+    el.className   = 'kpi-value '+(geralStatus==='ok'?'ok':geralStatus==='warn'?'warn':'crit');
+  }
 
-  document.getElementById('kpi-geral-sub').textContent =
+  var sub = document.getElementById('kpi-geral-sub');
+  if(sub) sub.textContent =
     geralStatus==='ok'?'✓ Meta cumprida':
     geralStatus==='warn'?'⚠ Atenção — próximo da meta':
     '✗ Abaixo do mínimo — ação imediata';
 
-  /* v1.71: usa vis0 (já passou por período/turno/destino/ocultas e exclui
-     cancelado/sem_dado) — antes usava TRIPS bruto, mostrando tudo que o
-     bot capturou, ignorando os filtros ativos na tela. */
-  document.getElementById('kpi-trips').textContent = vis0.length;
-  document.getElementById('kpi-trips-sub').textContent =
+  var kt = document.getElementById('kpi-trips');
+  if(kt) kt.textContent = vis0.length;
+  /* v1.73: além de críticas/atenção, mostra quantas cumpriram a premissa
+     inteira (ADO + ocupação) — é o número que responde "como foi o turno?" */
+  var naMeta = vis0.filter(function(t){return t.status==='ok';}).length;
+  var kts = document.getElementById('kpi-trips-sub');
+  if(kts) kts.textContent =
+    naMeta+' na meta · '+
     vis0.filter(function(t){return t.status==='crit';}).length+' críticas · '+
     vis0.filter(function(t){return t.status==='warn';}).length+' em atenção';
 
-  document.getElementById('kpi-emb').textContent = totalEmb.toLocaleString('pt-BR');
-  document.getElementById('kpi-emb-sub').textContent = 'de '+totalTOs.toLocaleString('pt-BR')+' TOs totais';
+  var ke = document.getElementById('kpi-emb');
+  if(ke) ke.textContent = totalEmb.toLocaleString('pt-BR');
+  var kes = document.getElementById('kpi-emb-sub');
+  if(kes) kes.textContent = 'de '+totalTOs.toLocaleString('pt-BR')+' TOs totais';
 
-  document.getElementById('kpi-lo').textContent = totalLO.toLocaleString('pt-BR');
-  document.getElementById('kpi-lo-sub').textContent = totalLO===0?'Zero pacotes perdidos':
+  var kl = document.getElementById('kpi-lo');
+  if(kl) kl.textContent = totalLO.toLocaleString('pt-BR');
+  var kls = document.getElementById('kpi-lo-sub');
+  if(kls) kls.textContent = totalLO===0?'Zero pacotes perdidos':
     totalLO+' pacote'+(totalLO>1?'s':'')+' não embalado'+(totalLO>1?'s':'');
 
-  /* Atualiza cor da borda superior dos cards KPI */
   var cards = document.querySelectorAll('.kpi-card');
   if(cards[0]){
     cards[0].className='kpi-card '+(geralStatus==='ok'?'main-kpi':geralStatus==='warn'?'warn':'crit');
@@ -1248,7 +1209,7 @@ function updateKPIs(){
 function fmtCountdown(corte){
   if(!corte) return '<span class="countdown past">Sem ETA</span>';
   var now  = new Date();
-  var diff = corte - now; /* ms */
+  var diff = corte - now;
   if(diff < 0){
     var ago = Math.abs(Math.round(diff/60000));
     var h   = Math.floor(ago/60), m = ago%60;
@@ -1260,10 +1221,8 @@ function fmtCountdown(corte){
   return '<span class="countdown '+cls+'">⏱ '+(h>0?h+'h':'')+pad(m)+'min</span>';
 }
 
-/* v1.62 (Iury pediu): ADO mínimo por destino — tabela "Consolidado Stage
-   Out". Chave = nome do destino EXATAMENTE como aparece em
-   trip.next_station_name (ob_trip_detail). Usado como critério PRIMÁRIO
-   de status agora — substitui o critério antigo baseado só em %TOs. */
+/* v1.62: ADO mínimo por destino — tabela "Consolidado Stage Out". Chave =
+   nome do destino EXATAMENTE como vem em trip.next_station_name. */
 var ADO_MINIMO = {
   "SoC_SP_São Bernardo do Campo": 6000,
   "SoC_BA_Simoes Filho": 6000,
@@ -1293,26 +1252,35 @@ var ADO_MINIMO = {
   "XPT_CE_Acaraú": 0
 };
 
-/* v1.62: lógica de status combinada (Iury definiu, 29/07/2026):
-   1) Se a trip partir abaixo do ADO mínimo do destino → CRÍTICO sempre,
-      independente de ocupação ou %TOs (KPI quebrado).
-   2) Se ADO mínimo foi atingido, mas ocupação do veículo < 100% →
-      CRÍTICO também (veículo saiu sem aproveitar a capacidade certa).
-   3) Se ADO mínimo atingido E ocupação >= 100%, aí sim o %TOs decide:
-      >=95% Meta · 90,1%–94,9% Atenção · <90,1% Crítico.
-   Sem ADO mínimo cadastrado pro destino (não está na tabela) → cai no
-   critério antigo (só %TOs, faixas 100/99-99.9/<99), já que não dá pra
-   aplicar o critério 1/2 sem o número de referência. */
+/* v1.73 — ordem de precedência do status (a MESMA refletida em
+   motivoStatus(), pra selo e cor nunca contarem histórias diferentes):
+     1) ADO mínimo do destino não atingido → CRÍTICO sempre. É violação de
+        KPI; não adianta olhar mais nada.
+     2) ADO ok, mas ocupação < META_OCUPACAO → CRÍTICO. Veículo saiu (ou
+        vai sair) desaproveitado.
+     3) ADO ok e ocupação entre META e META_RISCO → no máximo ATENÇÃO.
+        Bateu a meta, mas por pouco — não merece verde.
+     4) Os dois portões folgados → aí o %TOs (Left-Over) decide:
+        >=95% Meta · 90,1%–94,9% Atenção · <90,1% Crítico.
+   Destino sem ADO mínimo cadastrado → não dá pra aplicar 1/2, cai no
+   critério antigo, só de %TOs. */
 function computeStatus(toPercent, adoMinimo, orderQty, ocupacaoPct){
   if(adoMinimo === null || adoMinimo === undefined){
     return toPercent >= 100 ? 'ok' : toPercent >= 99 ? 'warn' : 'crit';
   }
   var adoAtingido = (orderQty || 0) >= adoMinimo;
   if(!adoAtingido) return 'crit';
-  if(ocupacaoPct !== null && ocupacaoPct !== undefined && ocupacaoPct < 100) return 'crit';
-  if(toPercent >= 95) return 'ok';
-  if(toPercent >= 90.1) return 'warn';
-  return 'crit';
+
+  var temOcup = (ocupacaoPct !== null && ocupacaoPct !== undefined);
+  if(temOcup && ocupacaoPct < META_OCUPACAO) return 'crit';
+
+  var porTO = toPercent >= 95 ? 'ok' : toPercent >= 90.1 ? 'warn' : 'crit';
+  /* Faixa de risco NUNCA promove: o %TOs pode piorar o status aqui, nunca
+     melhorar pra verde. */
+  if(temOcup && ocupacaoPct < META_OCUPACAO_RISCO){
+    return porTO === 'crit' ? 'crit' : 'warn';
+  }
+  return porTO;
 }
 
 function progColor(pct){
@@ -1321,33 +1289,62 @@ function progColor(pct){
   return 'var(--red)';
 }
 
-/* v1.68 (Iury pediu): identifica O MOTIVO ESPECÍFICO por trás do status
-   Crítico/Atenção — sem isso, "ADO não atingido", "ocupação baixa" e
-   "%TOs baixo" ficavam todos escondidos atrás do mesmo badge genérico
-   CRÍTICO, sem dar pra saber qual critério disparou o alerta só de olhar.
-   Segue a MESMA ordem de precedência do computeStatus(). */
+/* v1.73: cor do donut de Ocupação virou SEMÂNTICA (era azul fixo). Com a
+   meta em 60%, um anel preenchido até 65% pintado de azul "neutro"
+   contradizia o badge verde ao lado — o olho lia o donut como incompleto,
+   porque anel de rosca sempre sugere "faltam 35% pra fechar". Agora a cor
+   do donut concorda com o status da linha. */
+function ocupColor(pct){
+  if(pct === null || pct === undefined) return 'var(--text3)';
+  if(pct >= META_OCUPACAO_RISCO) return 'var(--grn)';
+  if(pct >= META_OCUPACAO)       return 'var(--amb)';
+  return 'var(--red)';
+}
+
+/* v1.68/v1.73: aponta O MOTIVO ESPECÍFICO do status — sem isso, "ADO não
+   atingido", "ocupação baixa" e "%TOs baixo" ficavam todos escondidos
+   atrás do mesmo badge CRÍTICO. Segue a MESMA ordem do computeStatus(). */
 function motivoStatus(t){
   if(t.status==='cancelado' || t.status==='sem_dado') return null;
   if(t.adoMinimo !== null && t.adoMinimo !== undefined){
     var adoAtingido = (t.orderTotal||0) >= t.adoMinimo;
     if(!adoAtingido){
       /* v1.70: distingue "ainda dá tempo de carregar mais" de "esse
-         veículo já bate no teto físico dele — ADO inatingível com essa
-         tipologia" (problema estrutural, não de execução). Usa a
-         previsão do SPX (predictRate) pra avisar cedo, antes mesmo do
-         carregamento terminar. */
+         veículo já bate no teto físico — ADO inatingível com essa
+         tipologia" (problema estrutural, não de execução). O teto aqui
+         continua sendo 100%: é capacidade física, não meta. */
       if(t.predictRate !== null && t.predictRate !== undefined && t.predictRate >= 100){
         return {label:'ADO INATINGÍVEL — CAPACIDADE MÁXIMA', cls:'motivo-capmax',
-          title:'Veículo projetado pra terminar em '+Math.round(t.predictRate)+'% de ocupação (teto físico), mas volume ('+(t.orderTotal||0).toLocaleString('pt-BR')+' orders) fica abaixo do ADO mínimo do destino ('+t.adoMinimo.toLocaleString('pt-BR')+') mesmo assim — não é possível resolver carregando mais.'};
+          title:'Veículo projetado pra terminar em '+Math.round(t.predictRate)+'% de ocupação (teto físico), mas o volume ('+(t.orderTotal||0).toLocaleString('pt-BR')+' orders) fica abaixo do ADO mínimo do destino ('+t.adoMinimo.toLocaleString('pt-BR')+') mesmo assim — não é possível resolver carregando mais.'};
       }
-      return {label:'ADO NÃO ATINGIDO', cls:'motivo-ado', title:'Volume da trip ('+(t.orderTotal||0).toLocaleString('pt-BR')+' orders) abaixo do mínimo do destino ('+t.adoMinimo.toLocaleString('pt-BR')+')'};
+      return {label:'ADO NÃO ATINGIDO', cls:'motivo-ado',
+        title:'Volume da trip ('+(t.orderTotal||0).toLocaleString('pt-BR')+' orders) abaixo do mínimo do destino ('+t.adoMinimo.toLocaleString('pt-BR')+'). Faltam '+(t.adoMinimo-(t.orderTotal||0)).toLocaleString('pt-BR')+' orders.'};
     }
-    if(t.ocupacaoPct !== null && t.ocupacaoPct !== undefined && t.ocupacaoPct < 100){
-      return {label:'OCUPAÇÃO < 100%', cls:'motivo-ocup', title:'Veículo saiu (ou está) abaixo da capacidade plena ('+t.ocupacaoPct.toFixed(0)+'%), mesmo com ADO mínimo atingido'};
+    /* v1.73: os apontamentos de ocupação agora falam a linguagem da META
+       (60%), não mais da capacidade plena (100%). Três graus distintos. */
+    if(t.ocupacaoPct !== null && t.ocupacaoPct !== undefined){
+      if(t.ocupacaoPct < META_OCUPACAO){
+        return {label:'OCUPAÇÃO < '+META_OCUPACAO+'%', cls:'motivo-ocup',
+          title:'Ocupação de '+t.ocupacaoPct.toFixed(0)+'% — abaixo da meta de '+META_OCUPACAO+'%, mesmo com ADO mínimo atingido. Faltam '+(META_OCUPACAO-t.ocupacaoPct).toFixed(0)+' p.p. pra meta.'};
+      }
+      if(t.ocupacaoPct < META_OCUPACAO_RISCO){
+        return {label:'OCUPAÇÃO NO LIMITE', cls:'motivo-ocupwarn',
+          title:'Ocupação de '+t.ocupacaoPct.toFixed(0)+'% — bateu a meta de '+META_OCUPACAO+'%, mas com pouca folga (faixa de risco até '+META_OCUPACAO_RISCO+'%).'};
+      }
+    }
+    /* v1.73: aviso ANTECIPADO — a previsão do próprio SPX já indica
+       fechamento abaixo da meta, enquanto a ocupação atual ainda parece
+       caminhar bem. Sai enquanto dá tempo de complementar a carga. */
+    if(t.predictRate !== null && t.predictRate !== undefined
+       && t.predictRate < META_OCUPACAO
+       && (t.ocupacaoPct === null || t.ocupacaoPct === undefined || t.ocupacaoPct >= META_OCUPACAO)){
+      return {label:'PREVISÃO ABAIXO DA META', cls:'motivo-prev',
+        title:'SPX projeta terminar em '+Math.round(t.predictRate)+'% de ocupação, abaixo da meta de '+META_OCUPACAO+'% — ainda dá tempo de complementar a carga.'};
     }
   }
   if(t.status==='crit' || t.status==='warn'){
-    return {label:'%TOs '+(t.status==='crit'?'CRÍTICO':'ATENÇÃO'), cls:'motivo-to', title:'Percentual de TOs embaladas: '+t.pct.toFixed(1)+'%'};
+    return {label:'%TOs '+(t.status==='crit'?'CRÍTICO':'ATENÇÃO'), cls:'motivo-to',
+      title:'Percentual de TOs embaladas: '+t.pct.toFixed(1)+'%'};
   }
   return null;
 }
@@ -1365,11 +1362,7 @@ function statusBadge(status){
   return '<span class="badge badge-crit"><span class="dot"></span>CRÍTICO</span>';
 }
 
-/* Mapeamento confirmado por evidência real (trip_station_status do
-   ob_trip_detail), verificado trip a trip com o Iury em 09-10/07/2026:
-   5=Assigned/Atribuído, 50=Arrived/Chegou, 10=Loading/Carregando,
-   40=Departed/Expedido. Qualquer outro código mostra o número cru em vez
-   de inventar um label sem evidência. */
+/* Mapeamento confirmado por evidência real (trip_station_status). */
 var EVO_MAP = {
   5:  {label:'Atribuído',  cls:'badge-evo-atrib'},
   50: {label:'Chegou',     cls:'badge-evo-chegou'},
@@ -1386,7 +1379,6 @@ function evolucaoBadge(code){
 }
 
 function isFarolActive(t){
-  /* Corte a ≤15min, ainda não partiu, e tem left-over real */
   if(!t.corte || t.partiu || t.leftOver<=0) return false;
   var diffMin = (t.corte - new Date())/60000;
   return diffMin >= 0 && diffMin <= 15;
@@ -1406,9 +1398,6 @@ function shortDest(d){
 }
 
 function shortDriverName(name){
-  /* "SIDINEI DA SILVA PEREIRA" → "SIDINEI PEREIRA"
-     "ARLISSON NOJOSA DA SILVA" → "ARLISSON DA SILVA" (preposição colada
-     no sobrenome final é mantida junto) */
   if(!name || typeof name !== 'string') return '--';
   var parts = name.trim().split(/\s+/);
   if(parts.length <= 2) return name;
@@ -1420,12 +1409,6 @@ function shortDriverName(name){
   return first+' '+surname;
 }
 
-/* ── PAINEL: trips prontas pra detalhar ─────────────────────────
-   Usa o ob_monitor (capturado automático, sem clique) pra achar quais
-   trips já estão em estado avançado (Chegou/Carregando/Expedido) mas
-   ainda não têm ob_trip_detail — essas são as únicas que valem clicar.
-   "Atribuído" (5) fica de fora: ainda não chegou, não tem left-over
-   relevante pra ver ainda. */
 function pendingDetailTrips(){
   var detailedSet = new Set(BRIDGE_TRIP_DETAIL.map(function(t){return t.trip_number;}));
   return BRIDGE_MONITOR.filter(function(t){
@@ -1433,18 +1416,18 @@ function pendingDetailTrips(){
   });
 }
 
+/* v1.65: mantida no código mas NÃO é chamada — Iury pediu pra não
+   renderizar esse aviso, e o mecanismo sem_dado já cobre o gap melhor. */
 function renderPendingPanel(){
   var el = document.getElementById('pending-panel');
   if(!el) return;
   if(!BRIDGE_MONITOR.length){ el.innerHTML = ''; return; }
-
   var pending = pendingDetailTrips();
   if(!pending.length){ el.innerHTML = ''; return; }
-
   el.innerHTML =
     '<div class="pending-box">'+
       '<div class="pending-box-title">👆 '+pending.length+' trip'+(pending.length>1?'s':'')+
-        ' com estado avançado ainda sem detalhe capturado — vale a pena clicar nelas:</div>'+
+        ' com estado avançado ainda sem detalhe capturado:</div>'+
       pending.map(function(t){
         return '<span class="pending-chip">'+t.trip_number+' · '+
           shortDest(t.destination_name||'--')+' · '+evolucaoLabel(t.trip_station_status)+
@@ -1452,9 +1435,7 @@ function renderPendingPanel(){
       }).join('')+
     '</div>';
 }
-/* v1.62: donut de Ocupação — mesmo estilo premium do donut de Left-Over
-   (glow via drop-shadow), cor azul fixa (não semântica — a cor que indica
-   problema é o STATUS da linha, não esse donut isoladamente). */
+
 function ocupacaoDonutCell(t){
   if(t.ocupacaoPct === null || t.ocupacaoPct === undefined){
     return '<div class="prog-cell"><div class="prog-detail" style="padding-top:26px;">'+
@@ -1462,12 +1443,23 @@ function ocupacaoDonutCell(t){
   }
   var pct     = t.ocupacaoPct;
   var pctDisp = Math.min(Math.max(pct,0), 100);
-  var color   = 'var(--blu)';
+  var color   = ocupColor(pct); /* v1.73: semântica, não mais azul fixo */
   var r=33, cx=40, cy=40, sw=7;
   var circ  = 2*Math.PI*r;
   var dash  = circ*(pctDisp/100);
   var gap   = circ-dash;
   var pctInt = Math.round(pct);
+
+  /* v1.73: risco no anel marcando ONDE fica a meta. Sem ele, saber se a
+     trip bateu os 60% exigiria ler o número e fazer a conta de cabeça —
+     com a marca, a leitura é instantânea: passou ou não passou. É o que
+     torna o donut auto-explicativo em vez de decorativo. */
+  var metaAng = (META_OCUPACAO/100) * 2*Math.PI - Math.PI/2;
+  var mx1 = cx + (r-sw/2-1.5)*Math.cos(metaAng), my1 = cy + (r-sw/2-1.5)*Math.sin(metaAng);
+  var mx2 = cx + (r+sw/2+1.5)*Math.cos(metaAng), my2 = cy + (r+sw/2+1.5)*Math.sin(metaAng);
+  var metaTick = '<line x1="'+mx1.toFixed(2)+'" y1="'+my1.toFixed(2)+'"'+
+    ' x2="'+mx2.toFixed(2)+'" y2="'+my2.toFixed(2)+'"'+
+    ' stroke="var(--text)" stroke-width="2" stroke-linecap="round" opacity=".85"/>';
 
   var svg = '<svg width="80" height="80" viewBox="0 0 80 80">'+
     '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="none" stroke="var(--bg4)" stroke-width="'+sw+'"/>'+
@@ -1476,32 +1468,42 @@ function ocupacaoDonutCell(t){
       ' stroke-dashoffset="'+(circ/4).toFixed(2)+'"'+
       ' stroke-linecap="round"'+
       ' transform="rotate(-90 '+cx+' '+cy+')"'+
-      ' style="transition:stroke-dasharray .8s ease;filter:drop-shadow(0 0 5px rgba(59,130,246,.55))"/>'+
+      ' style="transition:stroke-dasharray .8s ease;filter:drop-shadow(0 0 5px '+color+'88);color:'+color+'"/>'+
+    metaTick+
     '</svg>';
 
   var orderTotal = t.orderTotal || 0;
-  var adoTxt    = (t.adoMinimo !== null && t.adoMinimo !== undefined)
-    ? orderTotal.toLocaleString('pt-BR')+' Ord.'
-    : '<span style="color:var(--text3);">ADO mín. não cadastrado</span>';
+  /* v1.73: a linha de ADO passou a mostrar o RESULTADO contra o mínimo, e
+     não o número solto — é a outra metade da premissa, e sem o
+     comparativo o usuário teria que lembrar o mínimo de cada destino. */
+  var adoTxt;
+  if(t.adoMinimo !== null && t.adoMinimo !== undefined){
+    var adoOk = orderTotal >= t.adoMinimo;
+    adoTxt = '<span style="color:'+(adoOk?'var(--grn)':'var(--red)')+';">'+
+      orderTotal.toLocaleString('pt-BR')+'</span>'+
+      '<span style="color:var(--text3);"> / '+t.adoMinimo.toLocaleString('pt-BR')+' ADO'+
+      (adoOk?' ✓':'')+'</span>';
+  } else {
+    adoTxt = '<span style="color:var(--text3);">ADO mín. não cadastrado</span>';
+  }
 
-  /* v1.70: linha de Capacidade Prevista (predict_loading_rate) — previsão
-     do SPX de onde a ocupação vai terminar, avisa cedo (ainda durante o
-     carregamento) que o veículo vai bater o teto físico. Se prevista>=100%
-     e ADO mínimo NÃO atingido, destaca em roxo — é sinal de "capacidade
-     máxima, ADO inatingível com esse veículo", problema estrutural, não
-     motivo pra continuar esperando carregar mais. */
+  /* v1.70/v1.73: capacidade prevista. O caso de TETO FÍSICO continua em
+     100% (é capacidade, não meta). Fora dele, a previsão é colorida
+     contra a META — previsão abaixo de 60% é sinal de que vai fechar
+     fora do alvo, mesmo que a ocupação atual pareça caminhar bem. */
   var previstaLine = '';
   if(t.predictRate !== null && t.predictRate !== undefined){
     var adoInatingivel = (t.adoMinimo !== null && t.adoMinimo !== undefined)
       && orderTotal < t.adoMinimo && t.predictRate >= 100;
-    var pCor = adoInatingivel ? 'var(--roxo, #a78bfa)' : 'var(--text3)';
+    var abaixoMeta = t.predictRate < META_OCUPACAO;
+    var pCor = adoInatingivel ? '#a78bfa' : (abaixoMeta ? 'var(--amb)' : 'var(--text3)');
     previstaLine = '<div class="pack-frac" style="font-size:10px;color:'+pCor+';margin-top:2px;">'+
-      'Cap. prevista: '+Math.round(t.predictRate)+'%'+(adoInatingivel?' ⚠️':'')+
+      'Cap. prevista: '+Math.round(t.predictRate)+'%'+(adoInatingivel?' ⚠️':(abaixoMeta?' ↓':''))+
     '</div>';
   }
 
   return '<div class="prog-cell">'+
-    '<div class="donut-wrap" title="'+pct.toFixed(1)+'%">'+svg+
+    '<div class="donut-wrap" title="Ocupação '+pct.toFixed(1)+'% · meta '+META_OCUPACAO+'%">'+svg+
       '<div class="donut-label">'+
         '<span class="donut-pct" style="color:'+color+'">'+pctInt+'<small>%</small></span>'+
       '</div>'+
@@ -1513,15 +1515,10 @@ function ocupacaoDonutCell(t){
   '</div>';
 }
 
-/* v1.62 (item 4, Iury pediu): renomeado sem a palavra "ADO" — mostra
-   quantidade carregada / mínimo do destino, com o que falta em parênteses. */
+/* v1.66: progresso de carregamento em ORDERS — X=carregado, Y=total
+   atribuído à trip. NÃO usa ADO_MINIMO aqui (isso é critério de status).
+   Cor neutra: quem sinaliza problema é o badge de STATUS. */
 function volumeCell(t){
-  /* v1.66: mostra progresso de carregamento em ORDERS — X=carregado até
-     agora (orderLoaded), Y=total atribuído à trip (orderTotal, carregado+
-     pendente, variável por trip). NÃO usa mais ADO_MINIMO aqui — isso
-     ficou só no critério de status (badge STATUS), nunca como alvo
-     exibido nesta coluna. Cor é neutra (progresso, não alerta) — quem
-     sinaliza problema é o badge de STATUS, não esta célula. */
   var atual = t.orderLoaded || 0;
   var total = t.orderTotal || 0;
   if(total === 0){
@@ -1546,17 +1543,13 @@ function donutCell(t){
   var pctInt   = Math.round(pct);
   var pctExact = (pct>=100?'100':pct.toFixed(1))+'%';
 
-  /* v1.71 (Iury pediu): removido o piscar de "já partiu com left-over" —
-     queria só a MESMA reluzência estática que já existe na Ocupação%,
-     na cor vermelha (que já vem de progColor() sozinho, sem precisar de
-     classe animada nenhuma — é só deixar sem animClass nesse caso). */
+  /* v1.71: sem piscar quando parte com left-over — só a reluzência
+     estática vermelha, igual à Ocupação. */
   var animClass = '';
   if(t.status!=='cancelado' && t.status!=='sem_dado'){
     if(!(t.partiu && t.leftOver > 0) && pct < 100){
-      animClass = 'donut-pulse-glow'; /* ainda carregando, esperando completar */
+      animClass = 'donut-pulse-glow';
     }
-    /* partiu && leftOver>0: sem classe — cai no brilho estático padrão,
-       já vermelho (progColor), igual ao visual da Ocupação */
   }
 
   var svg = '<svg class="'+animClass+'" width="80" height="80" viewBox="0 0 80 80">'+
@@ -1578,24 +1571,16 @@ function donutCell(t){
         '</div>';
       }).join('')
     : (t.status==='cancelado'
-        ? '<div class="pack-row">'+
-            '<span class="pack-dot" style="background:var(--text3)"></span>'+
-            '<span class="pack-label" style="color:var(--text3)">Trip cancelada</span>'+
-          '</div>'
+        ? '<div class="pack-row"><span class="pack-dot" style="background:var(--text3)"></span>'+
+          '<span class="pack-label" style="color:var(--text3)">Trip cancelada</span></div>'
         : t.status==='sem_dado'
-        ? '<div class="pack-row">'+
-            '<span class="pack-dot" style="background:var(--text3)"></span>'+
-            '<span class="pack-label" style="color:var(--text3)">Aguardando detalhe de embalagem</span>'+
-          '</div>'
+        ? '<div class="pack-row"><span class="pack-dot" style="background:var(--text3)"></span>'+
+          '<span class="pack-label" style="color:var(--text3)">Aguardando detalhe de embalagem</span></div>'
         : (pct>=100
-            ? '<div class="pack-row">'+
-                '<span class="pack-dot" style="background:var(--grn)"></span>'+
-                '<span class="pack-label" style="color:var(--grn)">Tudo carregado ✓</span>'+
-              '</div>'
-            : '<div class="pack-row">'+
-                '<span class="pack-dot" style="background:var(--text3)"></span>'+
-                '<span class="pack-label" style="color:var(--text3)">Sem detalhamento</span>'+
-              '</div>'));
+            ? '<div class="pack-row"><span class="pack-dot" style="background:var(--grn)"></span>'+
+              '<span class="pack-label" style="color:var(--grn)">Tudo carregado ✓</span></div>'
+            : '<div class="pack-row"><span class="pack-dot" style="background:var(--text3)"></span>'+
+              '<span class="pack-label" style="color:var(--text3)">Sem detalhamento</span></div>'));
 
   return '<div class="prog-cell">'+
     '<div class="donut-wrap" title="'+pctExact+'">'+svg+
@@ -1612,7 +1597,6 @@ function donutCell(t){
 
 /* ── RENDER TABLE ────────────────────────────────────────────── */
 function renderTable(){
-  /* Atualiza fonte de dados */
   var srcEl = document.getElementById('source-label');
   if(srcEl) srcEl.textContent = BRIDGE_TRIP_DETAIL.length > 0
     ? '⚡ Bridge live ('+BRIDGE_TRIP_DETAIL.length+' trips detalhadas'+
@@ -1637,14 +1621,8 @@ function renderTable(){
     ? ' <span style="font-size:10px;font-weight:700;color:var(--red);margin-left:10px;animation:pulse-red 1.2s infinite;">🚨 '+farolCount+' prestes a sair com left-over</span>'
     : '';
 
-  /* v1.65: renderPendingPanel() removido daqui — Iury já tinha pedido pra
-     não renderizar esse aviso antes, e o mecanismo sem_dado (v1.62) já
-     cobre esse gap de forma mais clara (mostra a trip na própria tabela
-     com o status certo, em vez de um banner pedindo clique manual —
-     premissa que não faz mais sentido com o auto-poll completo). Função
-     continua no código, só não é mais chamada. */
-
   var wrap = document.getElementById('table-wrap');
+  if(!wrap) return;
   if(!vis.length){
     wrap.innerHTML = '<div class="empty">'+
       '<div class="empty-icon">'+(TRIPS.length?'🎯':'📦')+'</div>'+
@@ -1701,8 +1679,10 @@ function renderTable(){
       sortableTh('EVOLUÇÃO','evolucaoCode')+
       sortableTh('STATUS','status')+
       sortableTh('LEFT-OVER %','pct','min-width:260px;')+
-      sortableTh('OCUPAÇÃO %','ocupacaoPct','min-width:200px;')+
-      sortableTh('VOLUME (destino)','orderQty','text-align:center;')+
+      /* v1.73: a meta entra no próprio cabeçalho — quem olha a coluna já
+         sabe contra o que os números estão sendo julgados. */
+      sortableTh('OCUPAÇÃO % (meta '+META_OCUPACAO+'%)','ocupacaoPct','min-width:200px;')+
+      sortableTh('VOLUME (destino)','orderTotal','text-align:center;')+
       sortableTh('PERDIDAS','leftOver','text-align:center;')+
       sortableTh('TOTAL TOs','total','text-align:center;')+
       sortableTh('EMBALADAS','embaladas','text-align:center;')+

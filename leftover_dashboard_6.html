@@ -1006,6 +1006,15 @@ function evolucaoFromFieldLeg(ce3Leg){
 /* Left-Over é só sobre OUTBOUND (CE3 como ORIGEM). Exige que CE3 seja
    especificamente o PRIMEIRO leg — uma trip Inbound também tem leg de
    CE3 (como destino) e passava pelo filtro por engano. */
+/* v1.74: destino de uma trip do field_trip_list = station_name da ÚLTIMA
+   perna. Mesma regra usada no background.js em todos os pontos. */
+function destinoFieldTrip(trip){
+  var legs = trip.trip_station || [];
+  if(legs.length < 2) return '--';
+  var ultima = legs[legs.length-1];
+  return (ultima && ultima.station_name) || '--';
+}
+
 function ce3OrigemLeg(trip){
   var legs = trip.trip_station || [];
   var first = legs[0];
@@ -1115,7 +1124,19 @@ function compute(){
       var hm=eta.getHours()*60+eta.getMinutes();
       turno = (hm>=325 && hm<=825) ? 'T1' : (hm>=826 && hm<=1325) ? 'T2' : 'T3';
     }
-    var dest = (trip.next_station_name_list && trip.next_station_name_list[1]) || '--';
+    /* v1.74: CAMPO FANTASMA corrigido. Aqui lia-se
+       `trip.next_station_name_list[1]`, que NÃO EXISTE no field_trip_list
+       — a string aparecia uma única vez no projeto inteiro, só nesta
+       linha, e em lugar nenhum do background.js que produz essa fonte.
+       Resultado: toda trip vinda por esta via ficava com destino '--',
+       e em cascata perdia o ADO mínimo (ADO_MINIMO['--'] é undefined),
+       a coluna VOLUME e a entrada no filtro de destino.
+       Passou despercebido enquanto quase toda trip tinha detalhe e vinha
+       pelo caminho principal; quando o ob_trip_detail parou de cobrir as
+       trips do dia, a tabela inteira caiu aqui e o buraco apareceu.
+       O destino de uma trip de SAÍDA é a ÚLTIMA perna — é assim que o
+       bot sempre fez (legs[legs.length-1].station_name). */
+    var dest = destinoFieldTrip(trip);
 
     if(isCanceladaField(trip)){
       TRIPS.push({
